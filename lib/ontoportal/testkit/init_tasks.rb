@@ -11,6 +11,13 @@ module Ontoportal
     class InitTasks
       FORCE_VALUES = %w[1 true yes force].freeze
 
+      # Base image line used when the component has no `.ruby-version`.
+      DEFAULT_RUBY_VERSION = "3.4"
+      DEFAULT_DISTRO = "bookworm"
+      # Ruby lines published on a distro other than DEFAULT_DISTRO
+      # (ontoportal/testkit-base:ruby<version>-<distro>).
+      LEGACY_DISTROS = {"3.2" => "bullseye"}.freeze
+
       def run(force_arg: nil)
         force = FORCE_VALUES.include?(force_arg.to_s.strip.downcase)
         targets = scaffold_targets
@@ -73,7 +80,7 @@ module Ontoportal
           },
           {
             path: "Dockerfile",
-            content: read_template(template_path("Dockerfile"))
+            content: render_template(template_path("Dockerfile.erb"), **base_image_line)
           },
           {
             path: File.join("rakelib", "ontoportal_testkit.rake"),
@@ -84,6 +91,14 @@ module Ontoportal
             content: read_template(template_path(".github", "workflows", "testkit-unit-tests.yml"))
           }
         ]
+      end
+
+      # Match the scaffolded Dockerfile to the component's `.ruby-version`
+      # (major.minor), so container runs use the same Ruby line as host runs.
+      def base_image_line
+        full = File.exist?(".ruby-version") ? File.read(".ruby-version").strip : ""
+        ruby_version = full[/\A(?:ruby-)?(\d+\.\d+)/, 1] || DEFAULT_RUBY_VERSION
+        {ruby_version: ruby_version, distro: LEGACY_DISTROS.fetch(ruby_version, DEFAULT_DISTRO)}
       end
 
       def template_path(*parts)
