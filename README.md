@@ -64,23 +64,34 @@ This builds both `linux/amd64` and `linux/arm64/v8` images as a local OCI archiv
 To push a multi-arch manifest to Docker Hub, pass `push=true`:
 
 ```bash
-bundle exec rake "test:testkit:docker:build_base[3.2,bullseye,ontoportal/testkit-base:ruby3.2-bullseye,true]"
+bundle exec rake "test:testkit:docker:build_base[3.4,bookworm,ontoportal/testkit-base:ruby3.4-bookworm,true]"
 ```
 
 You can override version/tag:
 
 ```bash
-bundle exec rake "test:testkit:docker:build_base[3.2,bullseye,ontoportal/testkit-base:ruby3.2-bullseye]"
+bundle exec rake "test:testkit:docker:build_base[3.4,bookworm,ontoportal/testkit-base:ruby3.4-bookworm]"
 ```
+
+The JRE comes from Debian, which ships one Java LTS per release (bookworm: 17, trixie: 21). When building
+for another distro, set `JAVA_PACKAGE` to a JRE package that exists there, e.g.
+`JAVA_PACKAGE=openjdk-21-jre-headless` for trixie.
+
+Available base images:
+
+| Tag | Ruby | Debian | Java | Status |
+|---|---|---|---|---|
+| `ruby3.4-bookworm` (also `latest`) | 3.4 | bookworm | OpenJDK 17 | default |
+| `ruby3.2-bullseye` | 3.2 | bullseye | OpenJDK 11 | frozen: still pullable, but no longer rebuildable since bullseye's security repository moved off `deb.debian.org` |
 
 GitHub Actions workflow:
 
 - File: `.github/workflows/publish-base-image.yml`
 - Publishes on GitHub Release (`published`) or manual dispatch
-- Supports manual dispatch with `ruby_version`, `distro`, `push_image`
+- Supports manual dispatch with `ruby_version`, `distro`, `java_package`, `push_image`
 - Docker Hub repo: `ontoportal/testkit-base`
-- Release publishes immutable versioned tags like `v0.1.0-ruby3.2-bullseye`
-- Also updates moving aliases like `ruby3.2-bullseye` (and `latest` for default line)
+- Release publishes immutable versioned tags like `v0.1.0-ruby3.4-bookworm`
+- Also updates moving aliases like `ruby3.4-bookworm` (and `latest` for the default line)
 
 Validation workflow:
 
@@ -92,11 +103,14 @@ Required repository secrets:
 - `DOCKERHUB_USERNAME`
 - `DOCKERHUB_TOKEN`
 
-Consumer component `Dockerfile` pattern:
+Consumer component `Dockerfile` pattern. The component's `RUBY_VERSION` / `DISTRO` defaults choose the
+base image; keep `RUBY_VERSION` in line with the component's `.ruby-version` (`test:testkit:init` fills
+both in from `.ruby-version`, using bullseye for 3.2 and bookworm otherwise). Setting a non-empty
+`TESTKIT_BASE_IMAGE` in the environment overrides it for `test:docker:*:container` runs.
 
 ```dockerfile
-ARG RUBY_VERSION=3.2
-ARG DISTRO=bullseye
+ARG RUBY_VERSION=3.4
+ARG DISTRO=bookworm
 ARG TESTKIT_BASE_IMAGE=ontoportal/testkit-base:ruby${RUBY_VERSION}-${DISTRO}
 FROM ${TESTKIT_BASE_IMAGE}
 

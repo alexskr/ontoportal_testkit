@@ -3,8 +3,12 @@ services:
   test-container:
     build:
       context: .
+      # Bare name: passed through only when TESTKIT_BASE_IMAGE is set in the
+      # environment. Otherwise the component Dockerfile's own RUBY_VERSION /
+      # DISTRO defaults pick the base image, so each component controls its
+      # Ruby version.
       args:
-        TESTKIT_BASE_IMAGE: ${TESTKIT_BASE_IMAGE:-ontoportal/testkit-base:ruby3.2-bullseye}
+        - TESTKIT_BASE_IMAGE
     command: ["bash", "-lc", "bundle exec rake test"]
     environment:
       COVERAGE: 'true' # enable simplecov code coverage
