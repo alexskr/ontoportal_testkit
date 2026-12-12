@@ -1,6 +1,6 @@
 require "fileutils"
 require "tmpdir"
-require_relative "integration_config"
+require_relative "integration_shell"
 
 module Ontoportal
   module Testkit
@@ -8,7 +8,10 @@ module Ontoportal
     # component, points it at this testkit checkout, then invokes one or more
     # rake tasks inside the component. Not loaded by consumer repos via
     # `require "ontoportal/testkit/tasks"` — see COMPONENT_TASK_FILES.
+    # The cross-stack walk lives in StackWalk.
     class IntegrationTasks
+      include IntegrationShell
+
       REPO_TASKS = %i[goo ontologies_linked_data ontologies_api].freeze
 
       def component(component_path_env:)
@@ -47,17 +50,7 @@ module Ontoportal
       private
 
       def integration_tasks
-        raw = (ENV["OPTK_INTEGRATION_RAKE_TASKS"] || "test:docker:fs:container").to_s
-        tasks = raw.split(",").map(&:strip).reject(&:empty?)
-        abort("No integration tasks resolved. Set OPTK_INTEGRATION_RAKE_TASKS.") if tasks.empty?
-        tasks
-      end
-
-      def repo_org
-        env_value = ENV["OPTK_COMPONENT_REPO_ORG"].to_s.strip
-        return env_value unless env_value.empty?
-
-        integration_config.repo_org
+        integration_task_list(default: "test:docker:fs:container")
       end
 
       def repo_ref
@@ -70,14 +63,6 @@ module Ontoportal
 
       def integration_components
         integration_config.components.map(&:to_s).map(&:strip).reject(&:empty?).uniq
-      end
-
-      def integration_config
-        @integration_config ||= Ontoportal::Testkit::IntegrationConfig.new
-      end
-
-      def testkit_root
-        Ontoportal::Testkit.root
       end
 
       def clone_component_repo!(repo_url:, workdir:)
@@ -99,6 +84,7 @@ module Ontoportal
 
       def run_component_integration!(workdir:)
         point_bundler_at_local_testkit!(workdir: workdir)
+        run_or_abort!(unlock_command(%w[ontoportal_testkit]), chdir: workdir)
         run_or_abort!(%w[bundle install], chdir: workdir)
         run_testkit_task_or_abort!(task_name: "test:testkit:init[force]", chdir: workdir)
 
@@ -126,35 +112,6 @@ module Ontoportal
           ["bundle", "config", "--local", "local.ontoportal_testkit", testkit_root],
           chdir: workdir
         )
-      end
-
-      def run_testkit_task_or_abort!(task_name:, chdir:)
-        ruby_cmd = <<~RUBY
-          require "rake"
-          require "ontoportal/testkit/tasks"
-          raw = ENV.fetch("OPTK_TASK")
-          match = raw.match(/\\A([^\\[]+)\\[(.*)\\]\\z/)
-          if match
-            name = match[1]
-            args = match[2].to_s.split(",").map(&:strip)
-            Rake::Task[name].invoke(*args)
-          else
-            Rake::Task[raw].invoke
-          end
-        RUBY
-
-        run_or_abort!(
-          ["bundle", "exec", "ruby", "-I", File.join(testkit_root, "lib"), "-e", ruby_cmd],
-          chdir: chdir,
-          env: {"OPTK_TASK" => task_name}
-        )
-      end
-
-      def run_or_abort!(cmd, chdir:, env: {})
-        cmd_display = cmd.join(" ")
-        puts "Running in #{chdir}: #{cmd_display}"
-        ok = system(env, *cmd, chdir: chdir)
-        abort("Command failed (#{cmd_display})") unless ok
       end
     end
   end
