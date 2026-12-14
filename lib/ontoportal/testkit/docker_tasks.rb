@@ -23,7 +23,7 @@ module Ontoportal
         ag: {
           label: "AllegroGraph",
           host_env: {
-            "GOO_BACKEND_NAME" => "ag",
+            "GOO_BACKEND_NAME" => "allegrograph",
             "GOO_PORT" => "10035",
             "GOO_PATH_QUERY" => "/repositories/ontoportal_test",
             "GOO_PATH_DATA" => "/repositories/ontoportal_test/statements",
@@ -233,13 +233,21 @@ module Ontoportal
         ENV.delete("TESTKIT_BASE_IMAGE") if ENV["TESTKIT_BASE_IMAGE"]&.strip&.empty?
         component_dir = Shellwords.escape(Dir.pwd)
         testkit_root = Shellwords.escape(TESTKIT_ROOT)
-        "OPTK_TESTKIT_ROOT=#{testkit_root} docker compose --project-directory #{component_dir} -p #{compose_scope} #{compose_files(files)}"
+        dockerfile = Shellwords.escape(component_config.dockerfile)
+        target = Shellwords.escape(component_config.target)
+
+        # .ruby-version becomes the OPTK_RUBY_VERSION build arg (see base.yml).
+        # Unset without the file, so the Dockerfile's own default applies.
+        ruby_version = component_config.ruby_version
+        ruby_env = ruby_version ? " OPTK_RUBY_VERSION=#{Shellwords.escape(ruby_version)}" : ""
+
+        "OPTK_TESTKIT_ROOT=#{testkit_root} OPTK_DOCKERFILE=#{dockerfile} OPTK_DOCKER_TARGET=#{target}#{ruby_env} docker compose --project-directory #{component_dir} -p #{compose_scope} #{compose_files(files)}"
       end
 
       def required_scaffold_paths
         [
           Ontoportal::Testkit::ComponentConfig::DEFAULT_PATH,
-          "Dockerfile"
+          component_config.dockerfile
         ]
       end
 

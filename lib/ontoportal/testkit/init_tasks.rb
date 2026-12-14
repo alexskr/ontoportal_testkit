@@ -68,18 +68,26 @@ module Ontoportal
           .map(&:strip)
           .reject(&:empty?)
 
-        [
+        # Re-running init keeps writing to the configured path, so it never
+        # overwrites a component's own ./Dockerfile
+        env_dockerfile = ENV["DOCKERFILE"].to_s.strip
+        dockerfile = env_dockerfile.empty? ? existing_config.dockerfile : env_dockerfile
+        target = existing_config.target
+
+        targets = [
           {
             path: Ontoportal::Testkit::ComponentConfig::DEFAULT_PATH,
             content: render_template(
               template_path(".ontoportal-testkit.yml.erb"),
               component_name: component_name,
               app_service: app_service,
+              dockerfile: dockerfile,
+              target: target,
               dependency_services: dependency_services
             )
           },
           {
-            path: "Dockerfile",
+            path: dockerfile,
             content: render_template(template_path("Dockerfile.erb"), **base_image_line)
           },
           {
@@ -91,13 +99,29 @@ module Ontoportal
             content: read_template(template_path(".github", "workflows", "testkit-unit-tests.yml"))
           }
         ]
+
+        # A `target:` means the test image is a stage of the component's own
+        # multi-stage Dockerfile; the thin template has no such stage, so leave
+        # that file alone.
+        targets.reject! { |t| t[:path] == dockerfile } unless target.empty?
+        targets
+      end
+
+      # The component's current config, so re-running init keeps its
+      # `dockerfile:` and `target:`. A config that no longer parses is ignored
+      # (and overwritten), so `init[force]` can repair it.
+      def existing_config
+        @existing_config ||= Ontoportal::Testkit::ComponentConfig.new
+      rescue ArgumentError => e
+        warn("Ignoring #{Ontoportal::Testkit::ComponentConfig::DEFAULT_PATH}: #{e.message}")
+        @existing_config = Ontoportal::Testkit::ComponentConfig.new(nil)
       end
 
       # Match the scaffolded Dockerfile to the component's `.ruby-version`
       # (major.minor), so container runs use the same Ruby line as host runs.
       def base_image_line
-        full = File.exist?(".ruby-version") ? File.read(".ruby-version").strip : ""
-        ruby_version = full[/\A(?:ruby-)?(\d+\.\d+)/, 1] || DEFAULT_RUBY_VERSION
+        full = existing_config.ruby_version.to_s
+        ruby_version = full[/\A(\d+\.\d+)/, 1] || DEFAULT_RUBY_VERSION
         {ruby_version: ruby_version, distro: LEGACY_DISTROS.fetch(ruby_version, DEFAULT_DISTRO)}
       end
 

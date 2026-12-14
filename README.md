@@ -28,6 +28,10 @@ bundle exec rake test:testkit:init
 ```
 
 This creates `.ontoportal-testkit.yml`, `Dockerfile`, `rakelib/ontoportal_testkit.rake` (task loader), and `.github/workflows/testkit-unit-tests.yml` if missing.
+If `./Dockerfile` already builds something else (e.g. a production image), set `dockerfile:` in `.ontoportal-testkit.yml` (or `DOCKERFILE=` at init) to use another path for the test image.
+If the test image is a stage of a multi-stage Dockerfile, name it with `target:`; without it the last stage is built.
+With `target:` set, that Dockerfile is the component's own, so `init` keeps it rather than writing the template there.
+Re-running `init` keeps the configured `dockerfile:` and `target:`.
 If you do not want the `rakelib` loader file, you can instead add this in component `Rakefile`:
 
 ```ruby
@@ -121,6 +125,11 @@ COPY . ./
 CMD ["bundle", "exec", "rake"]
 ```
 
+The testkit also passes the component's full `.ruby-version` (e.g. `3.4.7`) as the `OPTK_RUBY_VERSION` build arg.
+A Dockerfile may declare `ARG OPTK_RUBY_VERSION` and use it in place of `RUBY_VERSION`, but only when a base
+image is published under that exact version: the default tags are `ruby<major>.<minor>-<distro>`, so the
+scaffolded Dockerfile keeps the major.minor `RUBY_VERSION` that init derives from `.ruby-version`.
+
 ## Local Development
 
 Initialize scaffold files before running docker tasks in this repo:
@@ -129,7 +138,7 @@ Initialize scaffold files before running docker tasks in this repo:
 bundle exec rake test:testkit:init
 ```
 
-If `Dockerfile` or `.ontoportal-testkit.yml` is missing, `test:docker:*` tasks will stop and remind you to run init.
+If the test Dockerfile or `.ontoportal-testkit.yml` is missing, `test:docker:*` tasks will stop and remind you to run init.
 
 ```bash
 cd ontoportal_testkit
