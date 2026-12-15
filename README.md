@@ -27,7 +27,7 @@ In consumer components (`goo`, `ontologies_linked_data`, `ncbo_annotator`, `ncbo
 bundle exec rake test:testkit:init
 ```
 
-This creates `.ontoportal-testkit.yml`, `Dockerfile`, `rakelib/ontoportal_testkit.rake` (task loader), and `.github/workflows/testkit-unit-tests.yml` if missing.
+This creates `.ontoportal-testkit.yml`, `Dockerfile`, `rakelib/ontoportal_testkit.rake` (task loader), `.github/workflows/testkit-unit-tests.yml`, and `.github/dependabot.yml` (weekly grouped GitHub Actions updates) if missing.
 If you do not want the `rakelib` loader file, you can instead add this in component `Rakefile`:
 
 ```ruby
@@ -102,6 +102,11 @@ Required repository secrets:
 
 - `DOCKERHUB_USERNAME`
 - `DOCKERHUB_TOKEN`
+
+Dependabot:
+
+- File: `.github/dependabot.yml`
+- Weekly grouped `github-actions` updates for this repo's own workflows and for the workflow templates under `templates/init/.github/workflows/`, so the files `test:testkit:init` scaffolds stay on current action versions
 
 Consumer component `Dockerfile` pattern. The component's `RUBY_VERSION` / `DISTRO` defaults choose the
 base image; keep `RUBY_VERSION` in line with the component's `.ruby-version` (`test:testkit:init` fills
