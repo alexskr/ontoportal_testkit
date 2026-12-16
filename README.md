@@ -159,6 +159,36 @@ Dev aliases enable `OPTK_TEST_DOCKER_CONTAINER_DEV_MODE=1`, which implies:
 
 You can also set these flags independently if you only want part of the behavior.
 
+### Container run hooks
+
+Opt-in variables for `test:docker:<backend>:container` (and `test:docker:shell`). They let a tool that drives a
+component's suite run it without copying the testkit's compose setup. With none of them set, nothing changes.
+
+- `OPTK_TEST_DOCKER_PROJECT_SUFFIX` — appended to the compose project name (`<component>-fs-container-<suffix>`), so two
+  runs of the same component and backend get separate stacks. Teardown then also removes the project's volumes and
+  locally built test image (`down -v --rmi local`). It applies to every task that names a project, `up` and `down`
+  included. The dev-mode bundle volume is not a project volume and is not removed.
+- `OPTK_TEST_DOCKER_PASS_ENV` — comma-separated names of host variables to pass into the test container
+  (`RUBYOPT,MY_OUTPUT_DIR`). Values are taken from the environment rake started with, before `bundle exec` adds
+  its own `bundler/setup` to `RUBYOPT`, and reach compose through its environment as a bare `-e NAME`, so they don't
+  show up in the echoed command. Unset names are skipped. `TEST` and `TESTOPTS` pass through without this.
+- `OPTK_TEST_DOCKER_MOUNTS` — comma-separated extra bind mounts, `host:container[:ro|:rw]`. Relative host paths resolve
+  against the component directory. Create host directories first, or Docker creates them owned by root.
+- `OPTK_LOCAL_GEMS` — comma-separated `gem=/path/to/checkout` pairs: the container-mode counterpart of
+  `bundle config local.<gem>`, which the container never sees (the base image sets `BUNDLE_APP_CONFIG`). Each checkout
+  is mounted read-only at its host path, along with its git common dir when it is a worktree. Its path goes in
+  `BUNDLE_LOCAL__<GEM>`, with `BUNDLE_DISABLE_LOCAL_BRANCH_CHECK=true` and git `safe.directory=*` (the files belong
+  to the host user). As with `local.<gem>`, the Gemfile must source the gem from git, and bundler may write the
+  checkout's revision into `Gemfile.lock`. A normal run leaves the host file alone because the image holds a copy. In dev mode the
+  host file is mounted, so don't commit that change.
+
+```bash
+OPTK_LOCAL_GEMS=my_gem=$HOME/src/my_gem \
+OPTK_TEST_DOCKER_PROJECT_SUFFIX=my-run \
+TEST=test/test_something.rb \
+bundle exec rake test:docker:fs:container
+```
+
 ## Integration Smoke Test Against a Real Component
 
 These integration smoke tasks are maintainer-focused for the `ontoportal_testkit` repo.

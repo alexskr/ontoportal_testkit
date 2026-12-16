@@ -11,6 +11,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ```bash
 bundle install
 bundle exec rake -T                      # list all tasks
+bundle exec rake test                    # unit tests for the testkit itself (host Ruby, no Docker)
 bundle exec standardrb                   # lint (from standard/rake)
 bundle exec standardrb --fix             # autofix
 bundle exec rake test:testkit:init       # scaffold files in a consumer repo (run with [force] to skip prompts)
@@ -54,7 +55,7 @@ overrides: the image's `bundle install` never reads host `.bundle/config`, so th
 `COPY .optk-overrides` to the copy's rendered Dockerfile. Child processes run under
 `Bundler.with_unbundled_env`; without it they inherit the testkit's own BUNDLE_GEMFILE.
 
-This gem has no test suite of its own; the integration smoke tasks above are how behavior gets validated, driven end-to-end through a cloned or copied consumer repo.
+`test/` holds unit tests for pure logic such as the flags `DockerTasks` builds (`rake test`, no Docker). Anything that needs compose is validated by the integration smoke tasks above, driven end-to-end through a cloned or copied consumer repo.
 
 ## Architecture
 
