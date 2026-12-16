@@ -197,9 +197,9 @@ module Ontoportal
         end
       end
 
-      def shell!(cmd)
+      def shell!(cmd, env = {})
         puts "Running: #{cmd}"
-        system(cmd) || abort_with("Command failed: #{cmd}")
+        system(env, cmd) || abort_with("Command failed: #{cmd}")
       end
 
       def cfg!(key)
@@ -220,10 +220,17 @@ module Ontoportal
         name = component_config.component_name.to_s.strip
         name = File.basename(Dir.pwd) if name.empty?
 
-        scoped = [name, key&.to_s, (container ? "container" : nil)].compact.join("-")
+        scoped = [name, key&.to_s, (container ? "container" : nil), project_suffix].compact.join("-")
         normalized = scoped.downcase.gsub(/[^a-z0-9_-]/, "-")
         normalized = "op-testkit" if normalized.empty?
         normalized
+      end
+
+      # OPTK_TEST_DOCKER_PROJECT_SUFFIX gives a run its own compose project, so
+      # two runs of the same component and backend don't share a stack.
+      def project_suffix
+        suffix = ENV["OPTK_TEST_DOCKER_PROJECT_SUFFIX"].to_s.strip
+        suffix.empty? ? nil : suffix
       end
 
       def compose_base(files, compose_scope:)
@@ -328,8 +335,14 @@ module Ontoportal
       def compose_down(files:, compose_scope:, profiles: [])
         return puts("OPTK_KEEP_CONTAINERS=1 set, skipping docker compose down") if ENV["OPTK_KEEP_CONTAINERS"] == "1"
 
-        cmd = [compose_base(files, compose_scope: compose_scope), profile_flags(profiles), "down"].reject(&:empty?).join(" ")
-        shell!(cmd)
+        cmd = [compose_base(files, compose_scope: compose_scope), profile_flags(profiles), "down", *compose_down_cleanup_flags]
+        shell!(cmd.reject(&:empty?).join(" "))
+      end
+
+      # A per-run project is thrown away after the run: drop its volumes and the
+      # test image compose built for it, or every run would leave both behind.
+      def compose_down_cleanup_flags
+        project_suffix ? ["-v", "--rmi", "local"] : []
       end
 
       def mark_compose_started!(compose_scope)
@@ -361,7 +374,8 @@ module Ontoportal
         with_container_stack(key) do |files:, profiles:, compose_scope:, run_flags:|
           shell!(
             "#{compose_base(files, compose_scope: compose_scope)} #{profile_flags(profiles)} " \
-            "run --rm #{run_flags} #{app_service} bundle exec rake test #{container_test_rake_args}"
+            "run --rm #{run_flags} #{app_service} bundle exec rake test #{container_test_rake_args}",
+            pass_env_values
           )
         end
       end
@@ -399,7 +413,8 @@ module Ontoportal
         with_container_stack(key) do |files:, profiles:, compose_scope:, run_flags:|
           shell!(
             "#{compose_base(files, compose_scope: compose_scope)} #{profile_flags(profiles)} " \
-            "run --rm #{run_flags} #{app_service} bash"
+            "run --rm #{run_flags} #{app_service} bash",
+            pass_env_values
           )
         end
       end
@@ -425,7 +440,89 @@ module Ontoportal
         flags = []
         flags << "--build" if container_build_enabled?
         flags.concat(container_mount_flags(compose_scope: compose_scope))
+        flags.concat(extra_mount_flags)
+        flags.concat(pass_env_values.keys.map { |name| "-e #{name}" })
+        # Last, so a passed variable can't override the local-gem settings.
+        flags.concat(local_gem_flags)
         flags.join(" ")
+      end
+
+      def env_list(name)
+        ENV[name].to_s.split(",").map(&:strip).reject(&:empty?)
+      end
+
+      # OPTK_TEST_DOCKER_PASS_ENV=NAME,...: host variables for the test container.
+      # Values come from the environment rake was started with, before
+      # `bundle exec` added its own bundler/setup to RUBYOPT. They reach compose
+      # through its process env, behind a bare `-e NAME`, so they never appear in
+      # the echoed command. Names that are not set are skipped.
+      def pass_env_values
+        host_env = launch_env
+        env_list("OPTK_TEST_DOCKER_PASS_ENV").each_with_object({}) do |name, values|
+          abort_with("OPTK_TEST_DOCKER_PASS_ENV: invalid name #{name.inspect}") unless name.match?(/\A[A-Za-z_]\w*\z/)
+          values[name] = host_env.fetch(name) { ENV[name] } if host_env.key?(name) || ENV.key?(name)
+        end
+      end
+
+      def launch_env
+        defined?(Bundler) ? Bundler.original_env : ENV.to_h
+      end
+
+      # OPTK_TEST_DOCKER_MOUNTS=host:container[:ro|:rw],...: extra bind mounts.
+      # Relative host paths resolve against the component directory.
+      def extra_mount_flags
+        env_list("OPTK_TEST_DOCKER_MOUNTS").map do |entry|
+          host, container, mode, *rest = entry.split(":", -1)
+          unless rest.empty? && !host.to_s.empty? && container.to_s.start_with?("/") && [nil, "ro", "rw"].include?(mode)
+            abort_with("OPTK_TEST_DOCKER_MOUNTS: expected host:container[:ro|:rw], got #{entry.inspect}")
+          end
+          bind_mount_flag(File.expand_path(host), container, mode)
+        end
+      end
+
+      def bind_mount_flag(host, container, mode = nil)
+        "-v #{Shellwords.escape([host, container, mode].compact.join(":"))}"
+      end
+
+      # OPTK_LOCAL_GEMS=my_gem=/path/to/checkout,...: the container-mode
+      # counterpart of `bundle config local.<gem>`, which can't reach the
+      # container (the base image sets BUNDLE_APP_CONFIG). Each checkout, and its
+      # git common dir when it is a worktree, is mounted read-only at its host
+      # path and named in BUNDLE_LOCAL__<GEM>. The checkouts belong to the host
+      # user, hence safe.directory.
+      def local_gem_flags
+        mounts = []
+        env = {}
+        env_list("OPTK_LOCAL_GEMS").each do |entry|
+          name, path = entry.split("=", 2)
+          unless name.to_s.match?(/\A[\w.-]+\z/) && !path.to_s.empty?
+            abort_with("OPTK_LOCAL_GEMS: expected gem=/path/to/checkout, got #{entry.inspect}")
+          end
+          path = File.expand_path(path)
+          common_dir = git_common_dir(path)
+          mounts << path
+          mounts << common_dir unless common_dir.start_with?("#{path}/")
+          env[bundler_local_env_key(name)] = path
+        end
+        return [] if env.empty?
+
+        env.merge!(
+          "BUNDLE_DISABLE_LOCAL_BRANCH_CHECK" => "true",
+          "GIT_CONFIG_COUNT" => "1", "GIT_CONFIG_KEY_0" => "safe.directory", "GIT_CONFIG_VALUE_0" => "*"
+        )
+        mounts.uniq.map { |dir| bind_mount_flag(dir, dir, "ro") } +
+          env.map { |key, value| "-e #{key}=#{Shellwords.escape(value)}" }
+      end
+
+      # Mirrors Bundler::Settings.key_for("local.<gem>").
+      def bundler_local_env_key(gem_name)
+        "BUNDLE_LOCAL__#{gem_name.gsub(".", "__").gsub("-", "___").upcase}"
+      end
+
+      def git_common_dir(path)
+        out = IO.popen(["git", "-C", path, "rev-parse", "--path-format=absolute", "--git-common-dir"], err: File::NULL, &:read)
+        abort_with("OPTK_LOCAL_GEMS: #{path} is not a git checkout") unless $?.success?
+        out.strip
       end
 
       def container_build_enabled?
